@@ -1,0 +1,66 @@
+{
+  "TEST_1_forward_crossing": {
+    "prevX": 415,
+    "currX": 425,
+    "victoryTriggered": true,
+    "status": "PASS"
+  },
+  "TEST_2_premature_arrival": {
+    "currX": 405,
+    "remainingDistance": 15,
+    "victoryTriggered": false,
+    "status": "PASS"
+  },
+  "TEST_3_reverse_crossing": {
+    "prevX": 425,
+    "currX": 415,
+    "victoryTriggered": false,
+    "status": "PASS"
+  },
+  "TEST_4_stationary_near_destination": {
+    "prevX": 419,
+    "currX": 419,
+    "victoryTriggered": false,
+    "status": "PASS"
+  },
+  "TEST_5_crossing_outside_goal_width": {
+    "currX": 425,
+    "currZ": 65,
+    "finishLineWidth": 90,
+    "victoryTriggered": false,
+    "status": "PASS"
+  },
+  "TEST_6_circular_sailing": {
+    "totalDistanceTraveled": 560,
+    "victoryTriggered": false,
+    "status": "PASS"
+  },
+  "TEST_7_campaign_distance_monotonic": {
+    "levels1to4": [
+      420,
+      620,
+      820,
+      850
+    ],
+    "status": "PASS"
+  },
+  "TEST_8_duplicate_after_101_transactions": {
+    "firstCredited": 320,
+    "totalProcessedIdsStored": 102,
+    "dupCreditedAfter101": 0,
+    "duplicateRejected": true,
+    "goldBeforeDup": 9053,
+    "goldAfterDup": 9053,
+    "status": "PASS"
+  },
+  "TEST_9_restart_while_paused": {
+    "hudVisibleAfterRestart": true,
+    "audioResumedCodePath": "src/main.ts:323 calls this.sound.setPaused(false) inside startVoyage()",
+    "status": "PASS"
+  },
+  "TEST_10_flagship_destroyed_and_boss_id": {
+    "status": "CODE VERIFIED (Not triggered in headless runtime)",
+    "flagshipGate": "src/main.ts:703 requires !this.flagship.captured && !this.flagship.sunk",
+    "bossIdTracking": "src/main.ts:734 stores bossEntityId and lines 803-808 check only that exact entity ID"
+  }
+}

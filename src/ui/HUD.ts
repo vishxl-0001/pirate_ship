@@ -1,0 +1,319 @@
+import { CameraMode, GameHUDState, WeaponType } from '../types/game';
+
+export interface HUDCallbacks {
+  onSelectCamera: (mode: CameraMode) => void;
+  onSelectWeapon: (weapon: WeaponType) => void;
+  onTogglePause: () => void;
+}
+
+const WEAPON_SVGS: Record<string, string> = {
+  cannon: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#f2e8d5" stroke-width="1.6"><path d="M4 13h11l4-3v5l-4-1H4z" fill="#c5a46d" opacity="0.85"/><circle cx="7" cy="17" r="2.5"/></svg>`,
+  harpoon: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#f2e8d5" stroke-width="1.7"><path d="M4 20L19 5M19 5l-5 1M19 5l-1 5" stroke="#7ef2ff"/></svg>`,
+  depth_charge: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#f2e8d5" stroke-width="1.6"><rect x="7" y="5" width="10" height="14" rx="2" fill="#6e3f28"/><path d="M7 9h10M7 15h10" stroke="#c5a46d"/></svg>`,
+  stormfire: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#f2e8d5" stroke-width="1.6"><path d="M5 19l9-9 4-5-5 4-9 9z" fill="#c5a46d"/><circle cx="6" cy="18" r="2" fill="#ff7b29" stroke="none"/></svg>`,
+  krakenbreaker: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#7ef2ff" stroke-width="1.6"><polygon points="12,3 19,12 12,21 5,12" fill="rgba(66,155,120,0.45)"/></svg>`,
+};
+
+export class HUD {
+  private root: HTMLElement;
+  private fleetEl!: HTMLElement;
+  private titleEl!: HTMLElement;
+  private fillEl!: HTMLElement;
+  private markerEl!: HTMLElement;
+  private distEl!: HTMLElement;
+  private weatherEl!: HTMLElement;
+  private radarEl!: HTMLElement;
+  private weaponsEl!: HTMLElement;
+  private speedEl!: HTMLElement;
+  private windEl!: HTMLElement;
+  private boostBarEl!: HTMLElement;
+  private reticleEl!: HTMLElement;
+  private camBtns: Record<CameraMode, HTMLButtonElement>;
+
+  constructor(container: HTMLElement, private callbacks: HUDCallbacks) {
+    this.root = document.createElement('div');
+    this.root.id = 'hud';
+
+    this.root.innerHTML = `
+      <div class="hud-top-left">
+        <div id="hud-fleet" style="display:flex; flex-direction:column; gap:7px;"></div>
+        <div id="hud-cargo" style="margin-top:4px; padding-top:6px; border-top:1px solid rgba(197,164,109,0.22); display:flex; gap:10px; font-size:11px;">
+          <span style="color:#c5a46d;">Cargo: <strong id="hud-c-gold">0</strong>G</span>
+          <span style="color:#429b78;"><strong id="hud-c-em">0</strong>E</span>
+          <span style="color:#9c78c4;"><strong id="hud-c-rel">0</strong>R</span>
+        </div>
+      </div>
+      <div id="hud-toast" style="position:fixed; top:135px; right:22px; z-index:18; pointer-events:none; display:flex; flex-direction:column; gap:6px; align-items:flex-end;"></div>
+
+      <div class="hud-top-center">
+        <div class="voyage-title" id="hud-title">LEVEL 01 — SHATTERED SHOALS</div>
+        <div class="voyage-track">
+          <div class="voyage-fill" id="hud-fill"></div>
+          <div class="voyage-marker" id="hud-marker"></div>
+        </div>
+        <div class="voyage-dist" id="hud-dist">0.00 km / 1.00 km</div>
+      </div>
+
+      <div class="hud-top-right hud-interactive">
+        <div class="weather-badge" id="hud-weather">OVERCAST SWELL</div>
+        <button class="cam-icon-btn active" data-cam="rear" title="Stern View [1]">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 17h16M6 17l2-7h8l2 7M12 4v6"/></svg>
+        </button>
+        <button class="cam-icon-btn" data-cam="side" title="Abyss Cross-Section View [2]">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 10q5-3 10 0t10 0"/><path d="M4 16q4 2 8 0t8 0" opacity="0.6"/><circle cx="12" cy="17" r="2"/></svg>
+        </button>
+        <button class="cam-icon-btn" data-cam="tactical" title="Tactical Aerial View [3]">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/></svg>
+        </button>
+        <button class="pause-icon-btn" id="hud-pause" title="Pause & Settings [Esc]">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14"/><rect x="14" y="5" width="4" height="14"/></svg>
+        </button>
+      </div>
+
+      <div class="hud-bottom-left">
+        <div class="radar-ring" id="hud-radar" title="Abyssal Threat Radar (Tab to Lock)"></div>
+      </div>
+
+      <div class="hud-bottom-center" id="hud-weapons"></div>
+
+      <div class="hud-bottom-right">
+        <div style="display:flex; justify-content:space-between; font-size:11px;">
+          <span style="color:#c5a46d;">HEADING / BRG</span>
+          <span id="hud-heading" style="font-weight:600;">000° / 000°</span>
+        </div>
+        <div style="display:flex; justify-content:space-between; font-size:11px;">
+          <span style="color:#c5a46d;">SPEED</span>
+          <span id="hud-speed" style="font-weight:600;">14.2 kts</span>
+        </div>
+        <div style="display:flex; justify-content:space-between; font-size:11px;">
+          <span style="color:#c5a46d;">WIND</span>
+          <span id="hud-wind" style="font-weight:600;">WSW</span>
+        </div>
+        <div style="margin-top:3px;">
+          <div style="display:flex; justify-content:space-between; font-size:10px; color:rgba(242,232,213,0.75); margin-bottom:2px;">
+            <span>FULL SAIL [SHIFT]</span>
+          </div>
+          <div class="ship-hp-track" style="width:100%; height:5px;">
+            <div class="ship-hp-fill" id="hud-boost-bar" style="width:100%; background:#c5a46d;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="target-reticle" id="hud-reticle"></div>
+    `;
+
+    container.appendChild(this.root);
+
+    this.fleetEl = this.root.querySelector('#hud-fleet')!;
+    this.titleEl = this.root.querySelector('#hud-title')!;
+    this.fillEl = this.root.querySelector('#hud-fill')!;
+    this.markerEl = this.root.querySelector('#hud-marker')!;
+    this.distEl = this.root.querySelector('#hud-dist')!;
+    this.weatherEl = this.root.querySelector('#hud-weather')!;
+    this.radarEl = this.root.querySelector('#hud-radar')!;
+    this.weaponsEl = this.root.querySelector('#hud-weapons')!;
+    this.speedEl = this.root.querySelector('#hud-speed')!;
+    this.windEl = this.root.querySelector('#hud-wind')!;
+    this.boostBarEl = this.root.querySelector('#hud-boost-bar')!;
+    this.reticleEl = this.root.querySelector('#hud-reticle')!;
+
+    this.camBtns = {
+      rear: this.root.querySelector('[data-cam="rear"]')!,
+      side: this.root.querySelector('[data-cam="side"]')!,
+      tactical: this.root.querySelector('[data-cam="tactical"]')!,
+    };
+
+    (Object.keys(this.camBtns) as CameraMode[]).forEach((m) => {
+      this.camBtns[m].addEventListener('click', () => this.callbacks.onSelectCamera(m));
+    });
+    this.root.querySelector('#hud-pause')!.addEventListener('click', () => this.callbacks.onTogglePause());
+  }
+
+  public setVisible(visible: boolean, scale = 1.0, highContrast = false): void {
+    this.root.classList.toggle('visible', visible);
+    this.root.style.fontSize = `${Math.round(scale * 100)}%`;
+    this.root.style.filter = highContrast ? 'contrast(1.15)' : 'none';
+  }
+
+  public showPickupToast(text: string, color = '#c5a46d'): void {
+    const host = this.root.querySelector('#hud-toast');
+    if (!host) return;
+    const el = document.createElement('div');
+    el.style.cssText = `
+      background: rgba(8,21,29,0.88); border: 1px solid ${color};
+      color: ${color}; font-family: var(--font-display); font-size: 11px;
+      letter-spacing: 0.1em; padding: 5px 12px; border-radius: 3px;
+      animation: panelEnter 200ms ease;
+    `;
+    el.textContent = text;
+    host.appendChild(el);
+    setTimeout(() => el.remove(), 2200);
+  }
+
+  public update(state: GameHUDState): void {
+    // Fleet status
+    this.fleetEl.innerHTML = state.fleet
+      .map((s) => {
+        const pct = Math.max(0, Math.min(100, (s.hp / s.maxHp) * 100));
+        const statusTag = s.sunk ? 'SUNK' : s.captured ? 'DRAGGED' : pct < 40 ? 'CRIT' : '';
+        return `
+          <div class="ship-row">
+            <svg width="16" height="14" viewBox="0 0 24 20" fill="${s.isFlagship ? '#c5a46d' : '#9eb3bd'}">
+              <path d="M2 14h20l-3 4H5l-3-4zM11 2v11h2V2h-2zM7 6l4 2v4H7V6z"/>
+            </svg>
+            <span class="ship-name">${s.name}</span>
+            <div class="ship-hp-track">
+              <div class="ship-hp-fill ${pct < 40 ? 'critical' : ''}" style="width:${s.sunk ? 0 : pct}%"></div>
+            </div>
+            ${statusTag ? `<span style="font-size:9px; color:#e07a7c; font-weight:700;">${statusTag}</span>` : ''}
+          </div>
+        `;
+      })
+      .join('');
+
+    // Voyage progress (Remaining Objective Distance vs Total Traveled)
+    this.titleEl.textContent = `LEVEL ${String(state.levelId).padStart(2, '0')} — ${state.levelName.toUpperCase()}`;
+    const totalReq = Math.max(1, state.requiredDistanceMeters);
+    const prog = Math.max(0, Math.min(100, ((totalReq - state.remainingObjectiveDistance) / totalReq) * 100));
+    this.fillEl.style.width = `${prog}%`;
+    this.markerEl.style.left = `${prog}%`;
+    const bossTag = state.bossRequiredRemaining ? ' • BOSS ACTIVE' : '';
+    this.distEl.textContent = `${Math.round(state.remainingObjectiveDistance)} m to Dest • Traveled ${(
+      state.totalDistanceTraveled / 1000
+    ).toFixed(2)} km${bossTag}`;
+
+    // Weather & Camera
+    this.weatherEl.textContent = state.weatherLabel;
+    this.weatherEl.className = state.weatherWarning ? 'weather-badge warning' : 'weather-badge';
+    (Object.keys(this.camBtns) as CameraMode[]).forEach((m) => {
+      this.camBtns[m].classList.toggle('active', m === state.cameraMode);
+    });
+
+    // Nautical Navigation Minimap (Player, Escorts, Destination Beacon, Enemies)
+    const range = 110;
+    const escortsHtml = state.escortPositions
+      .map((ep) => {
+        const ex = 58 + Math.max(-1, Math.min(1, (ep.x - state.worldX) / range)) * 46;
+        const ey = 58 + Math.max(-1, Math.min(1, (ep.z - state.worldZ) / range)) * 46;
+        return `<div style="position:absolute; left:${ex}px; top:${ey}px; width:5px; height:5px; border-radius:50%; background:#9eb3bd; transform:translate(-50%,-50%);"></div>`;
+      })
+      .join('');
+
+    // Destination marker clamped to minimap edge if beyond range
+    const ddx = state.destinationX - state.worldX;
+    const ddz = state.destinationZ - state.worldZ;
+    const dLen = Math.max(0.001, Math.hypot(ddx, ddz));
+    const scaleD = Math.min(1, dLen / range);
+    const destPx = 58 + (ddx / dLen) * scaleD * 48;
+    const destPy = 58 + (ddz / dLen) * scaleD * 48;
+    const destHtml = `<div title="Destination" style="position:absolute; left:${destPx}px; top:${destPy}px; width:8px; height:8px; background:#c5a46d; border:1px solid #fff4df; transform:translate(-50%,-50%) rotate(45deg); box-shadow:0 0 8px #c5a46d;"></div>`;
+
+    const blipsHtml = state.radarBlips
+      .map((b) => {
+        const nx = Math.max(-1, Math.min(1, b.dx / range));
+        const nz = Math.max(-1, Math.min(1, b.dz / range));
+        const px = 58 + nx * 46;
+        const py = 58 + nz * 46;
+        const danger = b.state === 'telegraphing' || b.state === 'attacking';
+        const col = b.isTarget ? '#c5a46d' : danger ? '#a83e40' : '#429b78';
+        return `<div style="position:absolute; left:${px}px; top:${py}px; width:${b.isTarget ? 9 : 6}px; height:${
+          b.isTarget ? 9 : 6
+        }px; border-radius:50%; background:${col}; transform:translate(-50%,-50%); box-shadow:0 0 6px ${col};"></div>`;
+      })
+      .join('');
+    const cgEl = this.root.querySelector('#hud-c-gold');
+    const ceEl = this.root.querySelector('#hud-c-em');
+    const crEl = this.root.querySelector('#hud-c-rel');
+    if (cgEl) cgEl.textContent = String(state.cargoGold);
+    if (ceEl) ceEl.textContent = String(state.cargoEmeralds);
+    if (crEl) crEl.textContent = String(state.cargoRelics);
+
+    // Treasure blips on minimap
+    const treasuresHtml = state.treasureBlips
+      .map((tb) => {
+        const tx = 58 + Math.max(-1, Math.min(1, (tb.x - state.worldX) / range)) * 46;
+        const ty = 58 + Math.max(-1, Math.min(1, (tb.z - state.worldZ) / range)) * 46;
+        return `<div style="position:absolute; left:${tx}px; top:${ty}px; width:4px; height:4px; background:${tb.color}; transform:translate(-50%,-50%); opacity:0.85;"></div>`;
+      })
+      .join('');
+
+    this.radarEl.innerHTML = `
+      <div style="position:absolute; inset:14px; border-radius:50%; border:1px solid rgba(197,164,109,0.2);"></div>
+      <div style="position:absolute; left:57px; top:52px; width:4px; height:12px; background:#f2e8d5; transform:rotate(${
+        -state.flagshipHeading * (180 / Math.PI) + 90
+      }deg);"></div>
+      ${destHtml}
+      ${treasuresHtml}
+      ${escortsHtml}
+      ${blipsHtml}
+    `;
+
+    // Weapon Quick-Access Bar (reuse DOM nodes & handlers instead of rebuilding innerHTML every tick)
+    if (this.weaponsEl.children.length !== state.weapons.length) {
+      this.weaponsEl.innerHTML = state.weapons
+        .map(
+          (w) => `
+          <div class="weapon-card" data-wep="${w.type}">
+            <div class="weapon-cd-fill" style="height:0%"></div>
+            <span class="weapon-key-badge">${w.key}</span>
+            ${w.ammo !== null ? `<span class="weapon-ammo-badge">${w.ammo}</span>` : ''}
+            <div style="position:relative; z-index:2;">${WEAPON_SVGS[w.type] || ''}</div>
+            <span class="weapon-label">${w.label}</span>
+          </div>
+        `
+        )
+        .join('');
+      this.weaponsEl.querySelectorAll('[data-wep]').forEach((card) => {
+        card.addEventListener('click', () => {
+          this.callbacks.onSelectWeapon(card.getAttribute('data-wep') as WeaponType);
+        });
+      });
+    }
+
+    for (let i = 0; i < state.weapons.length; i++) {
+      const w = state.weapons[i];
+      const card = this.weaponsEl.children[i] as HTMLElement | undefined;
+      if (!card) continue;
+      card.classList.toggle('selected', w.selected);
+      card.classList.toggle('disabled', w.disabled);
+      const fill = card.querySelector('.weapon-cd-fill') as HTMLElement | null;
+      if (fill) {
+        fill.style.height = `${Math.round(Math.max(0, Math.min(1, w.cooldownFrac)) * 100)}%`;
+      }
+      const ammoEl = card.querySelector('.weapon-ammo-badge') as HTMLElement | null;
+      if (ammoEl && w.ammo !== null) {
+        ammoEl.textContent = String(w.ammo);
+      }
+    }
+
+    // Bottom-right telemetry
+    const hEl = this.root.querySelector('#hud-heading');
+    if (hEl) {
+      hEl.textContent = `${String(state.headingDeg).padStart(3, '0')}° / ${String(
+        state.destinationBearingDeg
+      ).padStart(3, '0')}°`;
+    }
+    this.speedEl.textContent = `${state.shipSpeedKnots.toFixed(1)} kts`;
+    this.windEl.textContent = `${Math.round(state.windAngleDeg)}°`;
+    this.boostBarEl.style.width = `${Math.round((1 - state.boostCooldownFrac) * 100)}%`;
+
+    // Target Lock Reticle
+    if (state.target && state.target.visible) {
+      this.reticleEl.classList.add('visible');
+      this.reticleEl.style.left = `${state.target.screenX * 100}%`;
+      this.reticleEl.style.top = `${state.target.screenY * 100}%`;
+      const hpPct = Math.round((state.target.hp / state.target.maxHp) * 100);
+      this.reticleEl.innerHTML = `
+        <div class="reticle-box"></div>
+        <div class="reticle-info">
+          <div style="color:#c5a46d; font-weight:700;">${state.target.name} (${state.target.distanceMeters}m)</div>
+          <div class="ship-hp-track" style="width:96px; height:4px; margin:3px auto 0;">
+            <div class="ship-hp-fill ${hpPct < 35 ? 'critical' : ''}" style="width:${hpPct}%"></div>
+          </div>
+        </div>
+      `;
+    } else {
+      this.reticleEl.classList.remove('visible');
+    }
+  }
+}

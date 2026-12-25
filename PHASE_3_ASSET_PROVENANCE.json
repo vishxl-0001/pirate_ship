@@ -1,0 +1,44 @@
+{
+  "models_loaded": [
+    {
+      "id": "black_gale",
+      "requested_path": "./models/black_gale.glb",
+      "loaded_from_glb": false,
+      "fallback_used": true,
+      "fallback_reason": "Blender not installed on host; no .glb source art supplied in package",
+      "standin_source": "src/entities/PirateShip.ts (procedural 10-station lofted hull + 78 sub-meshes)",
+      "skeletons": 0,
+      "animation_clips": 0
+    },
+    {
+      "id": "kraken",
+      "requested_path": "./models/kraken.glb",
+      "loaded_from_glb": false,
+      "fallback_used": true,
+      "fallback_reason": "Blender not installed on host; no .glb source art supplied in package",
+      "standin_source": "src/entities/SeaMonsters.ts (procedural mantle + 8 multi-segment arms with paired sucker tori)",
+      "skeletons": 0,
+      "animation_clips": 0
+    }
+  ],
+  "textures_generated_runtime": [
+    { "name": "woodDiffuse", "size": "1024x1024", "colorSpace": "sRGB" },
+    { "name": "woodNormal", "size": "1024x1024", "colorSpace": "linear" },
+    { "name": "woodRoughness", "size": "1024x1024", "colorSpace": "linear" },
+    { "name": "sternWindowMap", "size": "256x256", "colorSpace": "sRGB" },
+    { "name": "sailDiffuse", "size": "1024x1024", "colorSpace": "sRGB" },
+    { "name": "sailAlpha", "size": "1024x1024", "colorSpace": "linear" },
+    { "name": "jollyRoger", "size": "512x320", "colorSpace": "sRGB" },
+    { "name": "krakenSkin", "size": "512x512", "colorSpace": "sRGB" },
+    { "name": "krakenNormal", "size": "512x512", "colorSpace": "linear" },
+    { "name": "krakenEye", "size": "256x256", "colorSpace": "sRGB" },
+    { "name": "monsterSkin", "size": "512x512", "colorSpace": "sRGB" },
+    { "name": "monsterNormal", "size": "512x512", "colorSpace": "linear" },
+    { "name": "softParticle", "size": "128x128", "colorSpace": "linear" },
+    { "name": "foamTexture", "size": "512x512", "colorSpace": "linear" }
+  ],
+  "audio_assets": [
+    { "path": "public/audio/ocean-ambience.wav", "size_bytes": 4564044 },
+    { "path": "public/audio/monster-roar.wav", "size_bytes": 960078 }
+  ]
+}
