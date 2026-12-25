@@ -26,7 +26,12 @@ export class NavigationSystem {
 
   public remainingDistance = 420;
   public bearingDeg = 0;
+  public compassHeadingDeg = 90;
+  public compassBearingDeg = 90;
+  public signedTurnDeg = 0;
+  public customPin: Vec2 | null = null;
   public outOfBounds = false;
+  private lastTurnSign = 1;
 
   public resetForLevel(level: LevelConfig): void {
     this.startPos = { ...level.startPosition };
@@ -43,7 +48,9 @@ export class NavigationSystem {
     this.headingDeg = NavigationSystem.radToDeg360(this.headingRad);
     this.speed = 0;
     this.totalDistanceTraveled = 0;
+    this.customPin = null;
     this.outOfBounds = false;
+    this.lastTurnSign = 1;
 
     const dx = this.destinationPos.x - this.startPos.x;
     const dz = this.destinationPos.z - this.startPos.z;
@@ -64,6 +71,17 @@ export class NavigationSystem {
 
     this.remainingDistance = len;
     this.bearingDeg = this.computeBearingDeg();
+    this.updateCompassMetrics();
+  }
+
+  public setCustomPin(x: number, z: number): void {
+    this.customPin = { x, z };
+    this.updateCompassMetrics();
+  }
+
+  public clearCustomPin(): void {
+    this.customPin = null;
+    this.updateCompassMetrics();
   }
 
   public update(x: number, z: number, headingRad: number, speed: number): void {
@@ -78,17 +96,40 @@ export class NavigationSystem {
     const stepDist = Math.hypot(this.worldX - this.prevWorldX, this.worldZ - this.prevWorldZ);
     this.totalDistanceTraveled += stepDist;
 
+    if (this.customPin && Math.hypot(this.customPin.x - x, this.customPin.z - z) < 28) {
+      this.customPin = null;
+    }
+
     this.remainingDistance = Math.hypot(
       this.destinationPos.x - this.worldX,
       this.destinationPos.z - this.worldZ
     );
     this.bearingDeg = this.computeBearingDeg();
+    this.updateCompassMetrics();
 
     this.outOfBounds =
       this.worldX < this.bounds.minX ||
       this.worldX > this.bounds.maxX ||
       this.worldZ < this.bounds.minZ ||
       this.worldZ > this.bounds.maxZ;
+  }
+
+  private updateCompassMetrics(): void {
+    // North = 000, East = 090, South = 180, West = 270 (world +X = East, -Z = North)
+    const hDeg = (((90 - (this.headingRad * 180) / Math.PI) % 360) + 360) % 360;
+    this.compassHeadingDeg = hDeg;
+    const target = this.customPin || this.destinationPos;
+    const rawBrg = (Math.atan2(target.x - this.worldX, this.worldZ - target.z) * 180) / Math.PI;
+    this.compassBearingDeg = ((rawBrg % 360) + 360) % 360;
+
+    let diff = ((this.compassBearingDeg - hDeg + 540) % 360) - 180;
+    // Hysteresis near +-180 deg to avoid left/right flicker
+    if (Math.abs(diff) > 172) {
+      diff = this.lastTurnSign * Math.abs(diff);
+    } else if (Math.abs(diff) > 4) {
+      this.lastTurnSign = diff >= 0 ? 1 : -1;
+    }
+    this.signedTurnDeg = diff;
   }
 
   private computeBearingDeg(): number {

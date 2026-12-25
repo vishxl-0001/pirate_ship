@@ -4,6 +4,7 @@ export interface HUDCallbacks {
   onSelectCamera: (mode: CameraMode) => void;
   onSelectWeapon: (weapon: WeaponType) => void;
   onTogglePause: () => void;
+  onOpenChart?: () => void;
 }
 
 const WEAPON_SVGS: Record<string, string> = {
@@ -28,6 +29,15 @@ export class HUD {
   private windEl!: HTMLElement;
   private boostBarEl!: HTMLElement;
   private reticleEl!: HTMLElement;
+  private compassCanvas!: HTMLCanvasElement;
+  private compassCtx!: CanvasRenderingContext2D;
+  private navInstrEl!: HTMLElement;
+  private minimapCanvas!: HTMLCanvasElement;
+  private minimapCtx!: CanvasRenderingContext2D;
+  private destMarkerEl!: HTMLElement;
+  private escortsExpanded = false;
+  private lastInstrTime = 0;
+  private lastInstrText = 'STRAIGHT AHEAD';
   private camBtns: Record<CameraMode, HTMLButtonElement>;
 
   constructor(container: HTMLElement, private callbacks: HUDCallbacks) {
@@ -35,9 +45,9 @@ export class HUD {
     this.root.id = 'hud';
 
     this.root.innerHTML = `
-      <div class="hud-top-left">
-        <div id="hud-fleet" style="display:flex; flex-direction:column; gap:7px;"></div>
-        <div id="hud-cargo" style="margin-top:4px; padding-top:6px; border-top:1px solid rgba(197,164,109,0.22); display:flex; gap:10px; font-size:11px;">
+      <div class="hud-top-left hud-interactive" id="hud-top-left">
+        <div id="hud-fleet" style="display:flex; flex-direction:column; gap:5px;"></div>
+        <div id="hud-cargo" style="margin-top:2px; padding-top:4px; border-top:1px solid rgba(197,164,109,0.22); display:flex; gap:10px; font-size:11px;">
           <span style="color:#c5a46d;">Cargo: <strong id="hud-c-gold">0</strong>G</span>
           <span style="color:#429b78;"><strong id="hud-c-em">0</strong>E</span>
           <span style="color:#9c78c4;"><strong id="hud-c-rel">0</strong>R</span>
@@ -46,6 +56,10 @@ export class HUD {
       <div id="hud-toast" style="position:fixed; top:135px; right:22px; z-index:18; pointer-events:none; display:flex; flex-direction:column; gap:6px; align-items:flex-end;"></div>
 
       <div class="hud-top-center">
+        <div class="compass-ribbon-wrap">
+          <canvas class="compass-canvas" id="hud-compass-canvas" width="290" height="26"></canvas>
+          <div class="nav-instruction" id="hud-nav-instr">STRAIGHT AHEAD</div>
+        </div>
         <div class="voyage-title" id="hud-title">LEVEL 01 — SHATTERED SHOALS</div>
         <div class="voyage-track">
           <div class="voyage-fill" id="hud-fill"></div>
@@ -65,10 +79,16 @@ export class HUD {
         <button class="cam-icon-btn" data-cam="tactical" title="Tactical Aerial View [3]">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/></svg>
         </button>
+        <button class="minimap-orb-btn" id="hud-minimap-orb" title="Open Full Voyage Chart">
+          <canvas id="hud-minimap-canvas" width="132" height="132"></canvas>
+          <span class="minimap-orb-tag">CHART</span>
+        </button>
         <button class="pause-icon-btn" id="hud-pause" title="Pause & Settings [Esc]">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14"/><rect x="14" y="5" width="4" height="14"/></svg>
         </button>
       </div>
+
+      <div class="dest-edge-marker" id="hud-dest-marker"></div>
 
       <div class="hud-bottom-left">
         <div class="radar-ring" id="hud-radar" title="Abyssal Threat Radar (Tab to Lock)"></div>
@@ -116,6 +136,20 @@ export class HUD {
     this.windEl = this.root.querySelector('#hud-wind')!;
     this.boostBarEl = this.root.querySelector('#hud-boost-bar')!;
     this.reticleEl = this.root.querySelector('#hud-reticle')!;
+    this.compassCanvas = this.root.querySelector('#hud-compass-canvas')!;
+    this.compassCtx = this.compassCanvas.getContext('2d')!;
+    this.navInstrEl = this.root.querySelector('#hud-nav-instr')!;
+    this.minimapCanvas = this.root.querySelector('#hud-minimap-canvas')!;
+    this.minimapCtx = this.minimapCanvas.getContext('2d')!;
+    this.destMarkerEl = this.root.querySelector('#hud-dest-marker')!;
+
+    this.root.querySelector('#hud-top-left')!.addEventListener('click', () => {
+      this.escortsExpanded = !this.escortsExpanded;
+    });
+    this.root.querySelector('#hud-minimap-orb')!.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.callbacks.onOpenChart?.();
+    });
 
     this.camBtns = {
       rear: this.root.querySelector('[data-cam="rear"]')!,
@@ -129,8 +163,9 @@ export class HUD {
     this.root.querySelector('#hud-pause')!.addEventListener('click', () => this.callbacks.onTogglePause());
   }
 
-  public setVisible(visible: boolean, scale = 1.0, highContrast = false): void {
+  public setVisible(visible: boolean, scale = 1.0, highContrast = false, mirrored = false): void {
     this.root.classList.toggle('visible', visible);
+    this.root.classList.toggle('hud-mirrored', mirrored);
     this.root.style.fontSize = `${Math.round(scale * 100)}%`;
     this.root.style.filter = highContrast ? 'contrast(1.15)' : 'none';
   }
@@ -151,14 +186,16 @@ export class HUD {
   }
 
   public update(state: GameHUDState): void {
-    // Fleet status
+    // Fleet status (compact on small touch viewports, expandable on tap)
+    const isTouchUI = document.body.classList.contains('touch-ui');
     this.fleetEl.innerHTML = state.fleet
+      .filter((s) => s.isFlagship || !isTouchUI || this.escortsExpanded)
       .map((s) => {
         const pct = Math.max(0, Math.min(100, (s.hp / s.maxHp) * 100));
         const statusTag = s.sunk ? 'SUNK' : s.captured ? 'DRAGGED' : pct < 40 ? 'CRIT' : '';
         return `
           <div class="ship-row">
-            <svg width="16" height="14" viewBox="0 0 24 20" fill="${s.isFlagship ? '#c5a46d' : '#9eb3bd'}">
+            <svg width="16" height="14" viewBox="0 0 24 20" fill="${s.isFlagship ? '#c5a46d' : '#47b58c'}">
               <path d="M2 14h20l-3 4H5l-3-4zM11 2v11h2V2h-2zM7 6l4 2v4H7V6z"/>
             </svg>
             <span class="ship-name">${s.name}</span>
@@ -170,6 +207,27 @@ export class HUD {
         `;
       })
       .join('');
+
+    this.drawCompassRibbon(state);
+    this.drawHeadingUpMinimap(state);
+
+    // Projected World Destination Marker & Edge Arrow
+    if (state.projectedDest) {
+      const pd = state.projectedDest;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const margin = 44;
+      const sx = Math.max(margin, Math.min(vw - margin, pd.screenX * vw));
+      const sy = Math.max(margin + 46, Math.min(vh - margin - 46, pd.screenY * vh));
+      const onScreen = pd.inFront && pd.screenX >= 0.04 && pd.screenX <= 0.96 && pd.screenY >= 0.08 && pd.screenY <= 0.92;
+      this.destMarkerEl.classList.add('visible');
+      this.destMarkerEl.style.left = `${sx}px`;
+      this.destMarkerEl.style.top = `${sy}px`;
+      const arrow = onScreen ? '◆' : pd.screenX < 0.5 ? '◀' : '▶';
+      this.destMarkerEl.textContent = `${arrow} ${Math.round(pd.distanceMeters)} m`;
+    } else {
+      this.destMarkerEl.classList.remove('visible');
+    }
 
     // Voyage progress (Remaining Objective Distance vs Total Traveled)
     this.titleEl.textContent = `LEVEL ${String(state.levelId).padStart(2, '0')} — ${state.levelName.toUpperCase()}`;
@@ -289,8 +347,8 @@ export class HUD {
     // Bottom-right telemetry
     const hEl = this.root.querySelector('#hud-heading');
     if (hEl) {
-      hEl.textContent = `${String(state.headingDeg).padStart(3, '0')}° / ${String(
-        state.destinationBearingDeg
+      hEl.textContent = `${String(Math.round(state.compassHeadingDeg) % 360).padStart(3, '0')}° / ${String(
+        Math.round(state.compassBearingDeg) % 360
       ).padStart(3, '0')}°`;
     }
     this.speedEl.textContent = `${state.shipSpeedKnots.toFixed(1)} kts`;
@@ -315,5 +373,170 @@ export class HUD {
     } else {
       this.reticleEl.classList.remove('visible');
     }
+  }
+
+  private drawCompassRibbon(state: GameHUDState): void {
+    const ctx = this.compassCtx;
+    const w = this.compassCanvas.width;
+    const h = this.compassCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const hdg = state.compassHeadingDeg;
+    const pxPerDeg = w / 120;
+    const cardinals: Record<number, string> = { 0: 'N', 90: 'E', 180: 'S', 270: 'W' };
+
+    ctx.font = 'bold 10px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (let deg = -60; deg <= 420; deg += 15) {
+      const diff = ((deg - hdg + 540) % 360) - 180;
+      if (Math.abs(diff) > 62) continue;
+      const x = w * 0.5 + diff * pxPerDeg;
+      const norm = ((deg % 360) + 360) % 360;
+      const label = cardinals[norm];
+      ctx.strokeStyle = label ? '#c5a46d' : 'rgba(242,232,213,0.35)';
+      ctx.beginPath();
+      ctx.moveTo(x, label ? 16 : 19);
+      ctx.lineTo(x, 24);
+      ctx.stroke();
+      if (label) {
+        ctx.fillStyle = norm === 0 ? '#ffe09b' : '#f2e8d5';
+        ctx.fillText(label, x, 9);
+      }
+    }
+
+    // Target bearing diamond
+    const brgDiff = ((state.compassBearingDeg - hdg + 540) % 360) - 180;
+    const bx = Math.max(8, Math.min(w - 8, w * 0.5 + brgDiff * pxPerDeg));
+    ctx.fillStyle = state.customPin ? '#5eead4' : '#c5a46d';
+    ctx.beginPath();
+    ctx.moveTo(bx, 12);
+    ctx.lineTo(bx + 5, 17);
+    ctx.lineTo(bx, 22);
+    ctx.lineTo(bx - 5, 17);
+    ctx.closePath();
+    ctx.fill();
+
+    // Center lubber triangle
+    ctx.fillStyle = '#f2e8d5';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.5, 25);
+    ctx.lineTo(w * 0.5 - 4, 20);
+    ctx.lineTo(w * 0.5 + 4, 20);
+    ctx.closePath();
+    ctx.fill();
+
+    // Throttled relative steering instruction
+    const now = performance.now();
+    if (now - this.lastInstrTime > 160) {
+      this.lastInstrTime = now;
+      const turn = Math.round(state.signedTurnDeg);
+      let nextText = this.lastInstrText;
+      if (state.bossRequiredRemaining && state.remainingObjectiveDistance < 120) {
+        nextText = 'DEFEAT THE KRAKEN';
+      } else if (Math.abs(turn) <= 7) {
+        nextText = state.remainingObjectiveDistance < 90 && !state.bossRequiredRemaining ? 'SAIL BETWEEN THE BUOYS' : 'STRAIGHT AHEAD';
+      } else if (turn > 0) {
+        nextText = `TURN RIGHT ${Math.abs(turn)}°`;
+      } else {
+        nextText = `TURN LEFT ${Math.abs(turn)}°`;
+      }
+      if (nextText !== this.lastInstrText) {
+        this.lastInstrText = nextText;
+        this.navInstrEl.textContent = nextText;
+      }
+    }
+  }
+
+  private drawHeadingUpMinimap(state: GameHUDState): void {
+    const ctx = this.minimapCtx;
+    const w = this.minimapCanvas.width;
+    const h = this.minimapCanvas.height;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const r = cx - 4;
+    ctx.clearRect(0, 0, w, h);
+
+    // Heading-up rotation: rotate world around player by -compassHeadingDeg
+    const rotRad = (-state.compassHeadingDeg * Math.PI) / 180;
+    const cosR = Math.cos(rotRad);
+    const sinR = Math.sin(rotRad);
+    const range = 140;
+
+    const toOrb = (wx: number, wz: number) => {
+      // North = -Z -> screen -Y; East = +X -> screen +X
+      const dx = wx - state.worldX;
+      const dy = wz - state.worldZ;
+      const rx = dx * cosR - dy * sinR;
+      const ry = dx * sinR + dy * cosR;
+      const dist = Math.hypot(rx, ry);
+      const scale = Math.min(1, dist / range) * (r - 10);
+      const len = Math.max(0.001, dist);
+      return { x: cx + (rx / len) * scale, y: cy + (ry / len) * scale };
+    };
+
+    // North indicator on rotating bezel
+    const nPos = { x: cx + Math.sin(rotRad) * (r - 7), y: cy - Math.cos(rotRad) * (r - 7) };
+    ctx.fillStyle = '#ffe09b';
+    ctx.font = 'bold 10px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('N', nPos.x, nPos.y);
+
+    // Escorts (teal)
+    ctx.fillStyle = '#47b58c';
+    for (const ep of state.escortPositions) {
+      const p = toOrb(ep.x, ep.z);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Treasures
+    for (const tb of state.treasureBlips) {
+      const p = toOrb(tb.x, tb.z);
+      ctx.fillStyle = tb.color;
+      ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+    }
+
+    // Threats (coral)
+    for (const b of state.radarBlips) {
+      const p = toOrb(state.worldX + b.dx, state.worldZ + b.dz);
+      ctx.fillStyle = b.isTarget ? '#c5a46d' : '#ff6c56';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, b.isTarget ? 4.5 : 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Finish marker (gold flag diamond)
+    const dp = toOrb(state.destinationX, state.destinationZ);
+    ctx.fillStyle = '#c5a46d';
+    ctx.beginPath();
+    ctx.moveTo(dp.x, dp.y - 5);
+    ctx.lineTo(dp.x + 5, dp.y);
+    ctx.lineTo(dp.x, dp.y + 5);
+    ctx.lineTo(dp.x - 5, dp.y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Custom cyan pin
+    if (state.customPin) {
+      const cp = toOrb(state.customPin.x, state.customPin.z);
+      ctx.fillStyle = '#5eead4';
+      ctx.beginPath();
+      ctx.arc(cp.x, cp.y, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Player ivory bow fixed pointing UP
+    ctx.fillStyle = '#f2e8d5';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 8);
+    ctx.lineTo(cx + 5, cy + 6);
+    ctx.lineTo(cx, cy + 3);
+    ctx.lineTo(cx - 5, cy + 6);
+    ctx.closePath();
+    ctx.fill();
   }
 }

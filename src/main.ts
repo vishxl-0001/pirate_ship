@@ -31,6 +31,8 @@ import { PauseSettingsModal } from './ui/SettingsModal';
 import { EndScreens } from './ui/EndScreens';
 import { CinematicOverlay } from './ui/CinematicOverlay';
 import { DebugOverlay } from './ui/DebugOverlay';
+import { TouchControls, SailDetent } from './input/TouchControls';
+import { VoyageChart } from './ui/VoyageChart';
 
 class AbyssalWatchGame {
   private renderer: THREE.WebGLRenderer;
@@ -67,6 +69,9 @@ class AbyssalWatchGame {
   private endScreens: EndScreens;
   private cinematicOverlay: CinematicOverlay;
   private debugOverlay: DebugOverlay;
+  private touchControls: TouchControls;
+  private voyageChart: VoyageChart;
+  private batteryAccumDt = 0;
 
   private fleet: PirateShip[] = [];
   private flagship!: PirateShip;
@@ -186,7 +191,88 @@ class AbyssalWatchGame {
       onSelectCamera: (mode) => this.setCameraMode(mode),
       onSelectWeapon: (w) => this.handleWeaponSelectOrFire(w),
       onTogglePause: () => this.togglePause(),
+      onOpenChart: () => this.openVoyageChart(),
     });
+
+    this.touchControls = new TouchControls(app, () => this.state.data.settings, {
+      onFirePress: () => {
+        if (this.screenMode !== 'playing' || this.sinkingTimer >= 0 || this.victoryDelayTimer >= 0) return;
+        this.combat.fireSelectedWeapon(
+          this.flagship,
+          this.monsterMgr.monsters,
+          this.particles,
+          this.sound,
+          this.cameraCtrl,
+          this.state
+        );
+      },
+      onTargetCycle: () => {
+        if (this.screenMode !== 'playing') return;
+        this.combat.cycleTarget(this.flagship.position, this.monsterMgr.monsters);
+      },
+      onSelectWeapon: (w) => {
+        this.combat.selectedWeapon = w;
+      },
+      onBoost: () => {
+        if (this.screenMode !== 'playing') return;
+        this.combat.activateBoost(this.flagship, this.state);
+      },
+      onCycleCamera: () => {
+        if (this.screenMode !== 'playing') return;
+        this.cameraCtrl.cycleMode(this.ocean, this.getFleetCenter().z);
+      },
+      onRecenterCamera: () => {
+        this.cameraCtrl.recenter();
+      },
+      onLookDrag: (normDx, normDy) => {
+        if (this.screenMode === 'shipyard') {
+          this.cameraCtrl.adjustOrbit(normDx * window.innerWidth * 0.5, normDy * window.innerHeight * 0.5);
+          return;
+        }
+        if (this.screenMode !== 'playing') return;
+        const s = this.state.data.settings;
+        const mult = this.combat.lockedTargetId !== null ? s.aimingSensitivity : 1.0;
+        this.cameraCtrl.adjustLookNormalized(
+          normDx * mult,
+          normDy * mult,
+          s.horizontalLookDeg,
+          s.verticalLookDeg,
+          s.invertY
+        );
+      },
+      onPinchZoom: (normDelta) => {
+        if (this.screenMode === 'playing' || this.screenMode === 'shipyard') {
+          this.cameraCtrl.adjustPinchZoom(normDelta);
+        }
+      },
+      onTapWorld: (clientX, clientY) => {
+        if (this.screenMode !== 'playing') return;
+        this.tryTapTargetCreature(clientX, clientY);
+      },
+      onSailDetent: (detent: SailDetent) => {
+        const map: Record<SailDetent, number> = { full: 1.0, half: 0.5, stop: 0.0, rev: -0.25 };
+        this.flagship.targetThrottle = map[detent];
+      },
+      onUIFeedback: (kind) => {
+        if (kind === 'invalid') this.sound.playUIInvalid();
+        else this.sound.playUIClick();
+      },
+    });
+
+    this.voyageChart = new VoyageChart(
+      app,
+      () => {
+        if (this.screenMode === 'paused') {
+          this.sound.setPaused(false);
+          this.screenMode = 'playing';
+          const s = this.state.data.settings;
+          this.hud.setVisible(true, s.hudScale, s.highContrastText, s.mirroredControls);
+          this.touchControls.setVisible(true, this.isTouchUIActive());
+        }
+      },
+      (x, z) => this.nav.setCustomPin(x, z),
+      () => this.nav.clearCustomPin()
+    );
 
     this.pauseModal = new PauseSettingsModal(app, this.state, this.sound, {
       onResume: () => this.togglePause(),
@@ -261,6 +347,27 @@ class AbyssalWatchGame {
       this.renderer.setSize(window.innerWidth, window.innerHeight);
       this.cameraCtrl.resize(window.innerWidth / window.innerHeight);
       this.postProc.resize(window.innerWidth, window.innerHeight, this.renderer.getPixelRatio());
+      this.syncTouchUIMode();
+    });
+
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.touchControls.resetAllHolds();
+      if (this.screenMode === 'playing') this.togglePause();
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.keys.clear();
+        this.touchControls.resetAllHolds();
+        if (this.screenMode === 'playing') this.togglePause();
+      }
+    });
+
+    window.addEventListener('orientationchange', () => {
+      this.keys.clear();
+      this.touchControls.resetAllHolds();
+      this.syncTouchUIMode();
     });
 
     requestAnimationFrame((t) => this.loop(t));
@@ -294,18 +401,91 @@ class AbyssalWatchGame {
     }
   }
 
+  private isTouchUIActive(): boolean {
+    return (
+      window.matchMedia('(pointer: coarse)').matches ||
+      navigator.maxTouchPoints > 0 ||
+      window.innerWidth <= 960
+    );
+  }
+
+  private syncTouchUIMode(): void {
+    const touchActive = this.isTouchUIActive();
+    document.body.classList.toggle('touch-ui', touchActive);
+    document.body.classList.toggle('playing-active', this.screenMode === 'playing');
+    this.touchControls.setVisible(this.screenMode === 'playing', touchActive);
+  }
+
+  private openVoyageChart(): void {
+    if (this.screenMode !== 'playing') return;
+    this.keys.clear();
+    this.touchControls.resetAllHolds();
+    this.screenMode = 'paused';
+    this.sound.setPaused(true);
+    this.touchControls.setVisible(false, this.isTouchUIActive());
+    this.voyageChart.open({
+      levelName: this.levelConfig.name,
+      worldX: this.nav.worldX,
+      worldZ: this.nav.worldZ,
+      compassHeadingDeg: this.nav.compassHeadingDeg,
+      compassBearingDeg: this.nav.compassBearingDeg,
+      remainingDistance: this.nav.remainingDistance,
+      finishLineA: this.nav.finishLineA,
+      finishLineB: this.nav.finishLineB,
+      destinationPos: this.nav.destinationPos,
+      bounds: this.nav.bounds,
+      customPin: this.nav.customPin,
+      escorts: this.fleet.filter((s) => !s.isFlagship && !s.sunk).map((s) => ({ x: s.position.x, z: s.position.z })),
+      treasures: this.collectibles.entities
+        .filter((e) => !e.collected && e.revealed)
+        .map((e) => ({ x: e.position.x, z: e.position.z, color: COLLECTIBLE_CATALOG[e.type].colorHex })),
+      threats: this.monsterMgr.monsters
+        .filter((m) => !m.dead)
+        .map((m) => ({ x: m.position.x, z: m.position.z, isBoss: m.id === this.bossEntityId })),
+      colliders: this.drownedBell.active ? this.drownedBell.colliders : [],
+      bossRequiredRemaining: this.levelConfig.hasBossEncounter && !this.bossDefeated,
+    });
+  }
+
+  private tryTapTargetCreature(clientX: number, clientY: number): void {
+    const vw = Math.max(1, window.innerWidth);
+    const vh = Math.max(1, window.innerHeight);
+    let bestId: number | null = null;
+    let bestDist = 56;
+    const proj = new THREE.Vector3();
+    for (const m of this.monsterMgr.monsters) {
+      if (m.dead) continue;
+      proj.copy(m.position).project(this.cameraCtrl.camera);
+      if (proj.z > 1) continue;
+      const sx = (proj.x * 0.5 + 0.5) * vw;
+      const sy = (-proj.y * 0.5 + 0.5) * vh;
+      const d = Math.hypot(sx - clientX, sy - clientY);
+      if (d < bestDist) {
+        bestDist = d;
+        bestId = m.id;
+      }
+    }
+    if (bestId !== null) {
+      this.combat.lockedTargetId = bestId;
+      this.sound.playUIClick();
+    }
+  }
+
   private applySettings(): void {
     const s = this.state.data.settings;
     this.settings = GRAPHICS_PRESETS[s.graphicsPreset];
-    const pr = this.settings.pixelRatio * s.resolutionScale;
+    const perfScale = s.performanceMode === 'battery' ? Math.min(0.8, s.resolutionScale) : s.resolutionScale;
+    const pr = this.settings.pixelRatio * perfScale;
     this.renderer.setPixelRatio(pr);
     this.renderer.shadowMap.enabled = s.shadowQuality !== 'off' && this.settings.shadowsEnabled;
     this.ocean.setQuality(this.settings);
     this.skyWeather.setQuality(this.settings);
     this.postProc.setQuality(this.settings);
     this.sound.applySettings(s);
+    document.documentElement.style.setProperty('--ctrl-scale', String(s.controlScale));
+    this.syncTouchUIMode();
     if (this.screenMode === 'playing') {
-      this.hud.setVisible(true, s.hudScale, s.highContrastText);
+      this.hud.setVisible(true, s.hudScale, s.highContrastText, s.mirroredControls);
     }
   }
 
@@ -316,7 +496,8 @@ class AbyssalWatchGame {
     this.treasury.setVisible(mode === 'treasury');
     this.shipyard.setVisible(mode === 'shipyard');
     const s = this.state.data.settings;
-    this.hud.setVisible(mode === 'playing', s.hudScale, s.highContrastText);
+    this.hud.setVisible(mode === 'playing', s.hudScale, s.highContrastText, s.mirroredControls);
+    this.syncTouchUIMode();
 
     if (mode === 'main_menu' || mode === 'world_map') {
       this.sound.setPaused(false);
@@ -459,14 +640,22 @@ class AbyssalWatchGame {
   }
 
   private togglePause(): void {
+    if (this.voyageChart.isOpen()) {
+      this.voyageChart.close();
+      return;
+    }
     if (this.screenMode === 'playing') {
+      this.keys.clear();
+      this.touchControls.resetAllHolds();
       this.screenMode = 'paused';
       this.sound.setPaused(true);
+      this.syncTouchUIMode();
       this.pauseModal.open(true, 'pause');
     } else if (this.screenMode === 'paused') {
       this.pauseModal.close();
       this.sound.setPaused(false);
       this.screenMode = 'playing';
+      this.syncTouchUIMode();
     }
   }
 
@@ -616,9 +805,18 @@ class AbyssalWatchGame {
   private loop(now: number): void {
     requestAnimationFrame((t) => this.loop(t));
     const rawDt = Math.max(0.0001, (now - this.lastFrameTime) / 1000);
-    this.rawFrameTimeMs = rawDt * 1000;
-    const dt = Math.min(0.05, rawDt);
     this.lastFrameTime = now;
+
+    if (this.state.data.settings.performanceMode === 'battery') {
+      this.batteryAccumDt += rawDt;
+      if (this.batteryAccumDt < 1 / 31) return;
+      this.rawFrameTimeMs = this.batteryAccumDt * 1000;
+      var dt = Math.min(0.05, this.batteryAccumDt);
+      this.batteryAccumDt = 0;
+    } else {
+      this.rawFrameTimeMs = rawDt * 1000;
+      var dt = Math.min(0.05, rawDt);
+    }
 
     if (this.screenMode === 'main_menu' || this.screenMode === 'world_map') {
       this.stepShowcase(dt, false);
@@ -686,12 +884,32 @@ class AbyssalWatchGame {
       ship.wake.mesh.visible = true;
     }
 
-    const steer =
+    const keySteer =
       (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? -1 : 0) +
       (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0);
+    const steer = Math.abs(this.touchControls.helmSteer) > 0.001 ? this.touchControls.helmSteer : keySteer;
     const throttle =
       (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) +
       (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? -1 : 0);
+
+    if (
+      this.state.data.settings.holdToRepeatFire &&
+      this.touchControls.fireHeld &&
+      this.sinkingTimer < 0 &&
+      this.victoryDelayTimer < 0 &&
+      (this.combat.selectedWeapon === 'cannon' ||
+        this.combat.selectedWeapon === 'harpoon' ||
+        this.combat.selectedWeapon === 'depth_charge')
+    ) {
+      this.combat.fireSelectedWeapon(
+        this.flagship,
+        this.monsterMgr.monsters,
+        this.particles,
+        this.sound,
+        this.cameraCtrl,
+        this.state
+      );
+    }
 
     const wParams = this.skyWeather.currentParams;
     const boostActive = this.combat.boostActiveTime > 0;
@@ -1048,7 +1266,9 @@ class AbyssalWatchGame {
       fleetCenter,
       wParams.waveAmplitude,
       boostActive,
-      this.ocean
+      this.ocean,
+      this.state.data.settings.cameraReturnMode,
+      this.state.data.settings.reducedMotion
     );
 
     // Consume genuine lethal death events from SeaMonsterManager (no missing-entity shortcut)
@@ -1173,6 +1393,11 @@ class AbyssalWatchGame {
         isTarget: m.id === this.combat.lockedTargetId,
       }));
 
+    const destWorld = new THREE.Vector3(this.nav.destinationPos.x, 3.0, this.nav.destinationPos.z);
+    const destProj = destWorld.clone().project(this.cameraCtrl.camera);
+    const weaponsHUD = this.combat.getWeaponsHUD(this.state);
+    this.touchControls.update(weaponsHUD, this.cameraCtrl.mode, this.combat.getBoostCooldownFrac());
+
     this.hud.update({
       levelId: this.levelConfig.id,
       levelName: this.levelConfig.name,
@@ -1183,6 +1408,16 @@ class AbyssalWatchGame {
       requiredDistanceMeters: this.levelConfig.requiredDistanceMeters,
       destinationBearingDeg: this.nav.bearingDeg,
       headingDeg: this.nav.headingDeg,
+      compassHeadingDeg: this.nav.compassHeadingDeg,
+      compassBearingDeg: this.nav.compassBearingDeg,
+      signedTurnDeg: this.nav.signedTurnDeg,
+      customPin: this.nav.customPin,
+      projectedDest: {
+        screenX: destProj.x * 0.5 + 0.5,
+        screenY: -destProj.y * 0.5 + 0.5,
+        inFront: destProj.z < 1,
+        distanceMeters: this.nav.remainingDistance,
+      },
       worldX: this.nav.worldX,
       worldZ: this.nav.worldZ,
       destinationX: this.nav.destinationPos.x,

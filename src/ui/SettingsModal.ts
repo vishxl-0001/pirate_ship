@@ -80,22 +80,150 @@ export class PauseSettingsModal {
     }
 
     if (this.mode === 'controls') {
+      const s = this.state.data.settings;
       this.cardEl.innerHTML = `
-        <h2 style="font-family:var(--font-display); font-size:22px; letter-spacing:0.12em; color:#c5a46d; margin-bottom:14px;">
-          HELMSMAN CONTROLS
+        <h2 style="font-family:var(--font-display); font-size:21px; letter-spacing:0.12em; color:#c5a46d; margin-bottom:10px;">
+          HELMSMAN CONTROLS &amp; TOUCH
         </h2>
-        <div class="results-grid" style="font-size:12px;">
-          <div class="meta-box"><div class="meta-label">Steer / Throttle</div><div class="meta-val">A D / W S</div></div>
-          <div class="meta-box"><div class="meta-label">Full Sail Boost</div><div class="meta-val">Shift</div></div>
-          <div class="meta-box"><div class="meta-label">Broadside Cannons</div><div class="meta-val">Space / Left Click</div></div>
-          <div class="meta-box"><div class="meta-label">Abyssal Harpoon</div><div class="meta-val">E / Right Click</div></div>
-          <div class="meta-box"><div class="meta-label">Depth Bomb</div><div class="meta-val">Q or F</div></div>
-          <div class="meta-box"><div class="meta-label">Stormfire / Krakenbreaker</div><div class="meta-val">R / T</div></div>
-          <div class="meta-box"><div class="meta-label">Lock / Clear Target</div><div class="meta-val">Tab / X</div></div>
-          <div class="meta-box"><div class="meta-label">Cameras</div><div class="meta-val">1, 2, 3 or V</div></div>
+        <div style="display:flex; flex-direction:column; gap:7px; text-align:left; font-size:12px; margin-bottom:12px;">
+          <div class="upgrade-card"><span>Helm Exponent (${s.helmExponent.toFixed(2)})</span>
+            <input id="ct-exp" type="range" min="0.85" max="1.80" step="0.05" value="${s.helmExponent}"/>
+          </div>
+          <div class="upgrade-card"><span>Helm Dead Zone (${Math.round(s.helmDeadZone * 100)}%)</span>
+            <input id="ct-dz" type="range" min="0.03" max="0.20" step="0.01" value="${s.helmDeadZone}"/>
+          </div>
+          <div class="upgrade-card"><span>Horizontal Look (${Math.round(s.horizontalLookDeg)}°/screen)</span>
+            <input id="ct-hlook" type="range" min="45" max="180" step="5" value="${s.horizontalLookDeg}"/>
+          </div>
+          <div class="upgrade-card"><span>Vertical Look (${Math.round(s.verticalLookDeg)}°/screen)</span>
+            <input id="ct-vlook" type="range" min="20" max="85" step="5" value="${s.verticalLookDeg}"/>
+          </div>
+          <div class="upgrade-card"><span>Aiming Sensitivity (${s.aimingSensitivity.toFixed(2)}×)</span>
+            <input id="ct-aim" type="range" min="0.25" max="1.25" step="0.05" value="${s.aimingSensitivity}"/>
+          </div>
+          <div class="upgrade-card"><span>Camera Return</span>
+            <select id="ct-ret" class="region-tab">
+              <option value="off" ${s.cameraReturnMode === 'off' ? 'selected' : ''}>Off</option>
+              <option value="gentle" ${s.cameraReturnMode === 'gentle' ? 'selected' : ''}>Gentle (1.2s)</option>
+              <option value="fast" ${s.cameraReturnMode === 'fast' ? 'selected' : ''}>Fast</option>
+            </select>
+          </div>
+          <div class="upgrade-card"><span>Control Scale (${Math.round(s.controlScale * 100)}%)</span>
+            <input id="ct-scale" type="range" min="0.85" max="1.30" step="0.05" value="${s.controlScale}"/>
+          </div>
+          <div class="upgrade-card"><span>Mirror Left / Right Controls</span>
+            <input id="ct-mirror" type="checkbox" ${s.mirroredControls ? 'checked' : ''}/>
+          </div>
+          <div class="upgrade-card"><span>Invert Look Y</span>
+            <input id="ct-invy" type="checkbox" ${s.invertY ? 'checked' : ''}/>
+          </div>
+          <div class="upgrade-card"><span>Hold Fire to Repeat (Cannon/Harpoon)</span>
+            <input id="ct-repeat" type="checkbox" ${s.holdToRepeatFire ? 'checked' : ''}/>
+          </div>
+          <div class="upgrade-card"><span>Touch Haptics</span>
+            <input id="ct-hap" type="checkbox" ${s.hapticsEnabled ? 'checked' : ''}/>
+          </div>
+          <div class="upgrade-card"><span>Performance Mode</span>
+            <select id="ct-perf" class="region-tab">
+              <option value="auto" ${s.performanceMode === 'auto' ? 'selected' : ''}>Auto (60/30 Adaptive)</option>
+              <option value="battery" ${s.performanceMode === 'battery' ? 'selected' : ''}>Battery (30 FPS Cap)</option>
+              <option value="quality" ${s.performanceMode === 'quality' ? 'selected' : ''}>Quality</option>
+            </select>
+          </div>
+          <div class="meta-box" style="text-align:center;">
+            <div class="meta-label">Helm Curve Practice &bull; Output: <strong id="ct-practice-out">0.00</strong></div>
+            <input id="ct-practice" type="range" min="-1" max="1" step="0.02" value="0" style="width:100%; margin-top:4px;"/>
+          </div>
         </div>
-        <button class="nautical-btn" id="ps-back">Back</button>
+        <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+          <button class="nautical-btn" id="ct-reset">Reset Controls</button>
+          <button class="nautical-btn primary" id="ps-back">Back</button>
+        </div>
       `;
+
+      const saveCtrl = () => {
+        this.state.save();
+        this.callbacks.onSettingsChanged();
+      };
+      this.cardEl.querySelector('#ct-exp')!.addEventListener('input', (e) => {
+        s.helmExponent = parseFloat((e.target as HTMLInputElement).value);
+        saveCtrl();
+      });
+      this.cardEl.querySelector('#ct-dz')!.addEventListener('input', (e) => {
+        s.helmDeadZone = parseFloat((e.target as HTMLInputElement).value);
+        saveCtrl();
+      });
+      this.cardEl.querySelector('#ct-hlook')!.addEventListener('input', (e) => {
+        s.horizontalLookDeg = parseFloat((e.target as HTMLInputElement).value);
+        saveCtrl();
+      });
+      this.cardEl.querySelector('#ct-vlook')!.addEventListener('input', (e) => {
+        s.verticalLookDeg = parseFloat((e.target as HTMLInputElement).value);
+        saveCtrl();
+      });
+      this.cardEl.querySelector('#ct-aim')!.addEventListener('input', (e) => {
+        s.aimingSensitivity = parseFloat((e.target as HTMLInputElement).value);
+        saveCtrl();
+      });
+      this.cardEl.querySelector('#ct-ret')!.addEventListener('change', (e) => {
+        s.cameraReturnMode = (e.target as HTMLSelectElement).value as 'off' | 'gentle' | 'fast';
+        saveCtrl();
+      });
+      this.cardEl.querySelector('#ct-scale')!.addEventListener('input', (e) => {
+        s.controlScale = parseFloat((e.target as HTMLInputElement).value);
+        saveCtrl();
+      });
+      this.cardEl.querySelector('#ct-mirror')!.addEventListener('change', (e) => {
+        s.mirroredControls = (e.target as HTMLInputElement).checked;
+        saveCtrl();
+      });
+      this.cardEl.querySelector('#ct-invy')!.addEventListener('change', (e) => {
+        s.invertY = (e.target as HTMLInputElement).checked;
+        saveCtrl();
+      });
+      this.cardEl.querySelector('#ct-repeat')!.addEventListener('change', (e) => {
+        s.holdToRepeatFire = (e.target as HTMLInputElement).checked;
+        saveCtrl();
+      });
+      this.cardEl.querySelector('#ct-hap')!.addEventListener('change', (e) => {
+        s.hapticsEnabled = (e.target as HTMLInputElement).checked;
+        saveCtrl();
+      });
+      this.cardEl.querySelector('#ct-perf')!.addEventListener('change', (e) => {
+        s.performanceMode = (e.target as HTMLSelectElement).value as 'auto' | 'battery' | 'quality';
+        saveCtrl();
+      });
+      const prac = this.cardEl.querySelector('#ct-practice') as HTMLInputElement;
+      const pracOut = this.cardEl.querySelector('#ct-practice-out')!;
+      prac.addEventListener('input', () => {
+        const x = parseFloat(prac.value);
+        const absX = Math.abs(x);
+        const curved =
+          absX <= s.helmDeadZone
+            ? 0
+            : Math.sign(x) * Math.pow(Math.min(1, (absX - s.helmDeadZone) / (1 - s.helmDeadZone)), s.helmExponent);
+        pracOut.textContent = curved.toFixed(2);
+      });
+      prac.addEventListener('pointerup', () => {
+        prac.value = '0';
+        pracOut.textContent = '0.00';
+      });
+      this.cardEl.querySelector('#ct-reset')!.addEventListener('click', () => {
+        s.helmExponent = 1.35;
+        s.helmDeadZone = 0.08;
+        s.horizontalLookDeg = 90;
+        s.verticalLookDeg = 45;
+        s.aimingSensitivity = 0.65;
+        s.cameraReturnMode = 'gentle';
+        s.invertY = false;
+        s.controlScale = 1.0;
+        s.mirroredControls = false;
+        s.hapticsEnabled = true;
+        s.holdToRepeatFire = false;
+        s.performanceMode = 'auto';
+        saveCtrl();
+        this.render();
+      });
       this.cardEl.querySelector('#ps-back')!.addEventListener('click', () => {
         this.mode = this.isInGame ? 'pause' : 'settings';
         this.render();

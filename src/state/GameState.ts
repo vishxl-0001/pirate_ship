@@ -83,6 +83,18 @@ export interface GameSettings {
   motionBlur: boolean;
   cameraSensitivity: number;
   reducedMotion: boolean;
+  helmExponent: number;
+  helmDeadZone: number;
+  horizontalLookDeg: number;
+  verticalLookDeg: number;
+  aimingSensitivity: number;
+  cameraReturnMode: 'off' | 'gentle' | 'fast';
+  invertY: boolean;
+  controlScale: number;
+  mirroredControls: boolean;
+  hapticsEnabled: boolean;
+  holdToRepeatFire: boolean;
+  performanceMode: 'auto' | 'battery' | 'quality';
 }
 
 export interface SaveData {
@@ -176,6 +188,18 @@ export const DEFAULT_SAVE: SaveData = {
     motionBlur: false,
     cameraSensitivity: 1.0,
     reducedMotion: false,
+    helmExponent: 1.35,
+    helmDeadZone: 0.08,
+    horizontalLookDeg: 90,
+    verticalLookDeg: 45,
+    aimingSensitivity: 0.65,
+    cameraReturnMode: 'gentle',
+    invertY: false,
+    controlScale: 1.0,
+    mirroredControls: false,
+    hapticsEnabled: true,
+    holdToRepeatFire: false,
+    performanceMode: 'auto',
   },
 };
 

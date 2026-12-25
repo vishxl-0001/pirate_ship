@@ -18,6 +18,8 @@ export class CameraController {
   private zoomFactor = 1.0;
   private orbitYaw = 0;
   private orbitPitch = 0;
+  private lookIdleTime = 99;
+  private recentering = false;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(54, aspect, 0.5, 1100);
@@ -29,9 +31,35 @@ export class CameraController {
     this.zoomFactor = THREE.MathUtils.clamp(this.zoomFactor + deltaY * 0.0008, 0.65, 1.75);
   }
 
+  public adjustPinchZoom(normDelta: number): void {
+    this.zoomFactor = THREE.MathUtils.clamp(this.zoomFactor + normDelta * 1.4, 0.65, 1.75);
+  }
+
   public adjustOrbit(dx: number, dy: number): void {
     this.orbitYaw = THREE.MathUtils.clamp(this.orbitYaw - dx * 0.004, -1.2, 1.2);
     this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + dy * 0.003, -0.25, 0.45);
+    this.lookIdleTime = 0;
+    this.recentering = false;
+  }
+
+  public adjustLookNormalized(
+    normDx: number,
+    normDy: number,
+    horizontalDeg: number,
+    verticalDeg: number,
+    invertY: boolean
+  ): void {
+    const yawRad = normDx * THREE.MathUtils.degToRad(horizontalDeg);
+    const pitchRad = normDy * THREE.MathUtils.degToRad(verticalDeg) * (invertY ? -1 : 1);
+    this.orbitYaw = THREE.MathUtils.clamp(this.orbitYaw - yawRad, -1.45, 1.45);
+    this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + pitchRad, -0.32, 0.55);
+    this.lookIdleTime = 0;
+    this.recentering = false;
+  }
+
+  public recenter(): void {
+    this.recentering = true;
+    this.zoomFactor = 1.0;
   }
 
   public setMode(mode: CameraMode, ocean: OceanSystem, fleetCenterZ: number): void {
@@ -109,17 +137,33 @@ export class CameraController {
     fleetCenter: THREE.Vector3,
     ampScale: number,
     boostActive: boolean,
-    ocean: OceanSystem
+    ocean: OceanSystem,
+    cameraReturnMode: 'off' | 'gentle' | 'fast' = 'gentle',
+    reducedMotion = false
   ): void {
+    this.lookIdleTime += dt;
+    if (this.recentering || (cameraReturnMode !== 'off' && this.lookIdleTime > 1.2)) {
+      const rate = this.recentering ? 7.5 : cameraReturnMode === 'fast' ? 4.2 : 1.8;
+      const decay = Math.exp(-dt * rate);
+      this.orbitYaw *= decay;
+      this.orbitPitch *= decay;
+      if (Math.abs(this.orbitYaw) < 0.005 && Math.abs(this.orbitPitch) < 0.005) {
+        this.orbitYaw = 0;
+        this.orbitPitch = 0;
+        this.recentering = false;
+      }
+    }
+
     const dirX = Math.cos(flagshipHeading + this.orbitYaw);
     const dirZ = -Math.sin(flagshipHeading + this.orbitYaw);
 
     const waveBob = sampleOceanHeight(flagshipPos.x, flagshipPos.z, time, ampScale) * 0.25;
     let targetFov = 54;
+    const portraitPullback = this.camera.aspect < 1.0 ? 1 + (1.0 - this.camera.aspect) * 0.45 : 1.0;
 
     if (this.mode === 'rear') {
       // Camera 1: Match 01-stern.png framing (stern low near center, masthead & both escorts visible, wake foreground)
-      const dist = 29 * this.zoomFactor;
+      const dist = 29 * this.zoomFactor * portraitPullback;
       const height = (11.2 + this.orbitPitch * 18) * this.zoomFactor;
       this.desiredPos.set(
         flagshipPos.x - dirX * dist,
@@ -179,7 +223,7 @@ export class CameraController {
       ocean.setCutawayPlane(false, 0, 9999, 0, 1);
     }
 
-    const smooth = 1 - Math.exp(-dt * 4.2);
+    const smooth = reducedMotion ? 1.0 : 1 - Math.exp(-dt * 7.5);
     this.currentPos.lerp(this.desiredPos, smooth);
     this.currentLook.lerp(this.desiredLook, smooth);
 

@@ -157,6 +157,11 @@ export interface GameHUDState {
   requiredDistanceMeters: number;
   destinationBearingDeg: number;
   headingDeg: number;
+  compassHeadingDeg: number;
+  compassBearingDeg: number;
+  signedTurnDeg: number;
+  customPin: Vec2 | null;
+  projectedDest?: { screenX: number; screenY: number; inFront: boolean; distanceMeters: number };
   worldX: number;
   worldZ: number;
   destinationX: number;
